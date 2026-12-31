@@ -22,5 +22,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["nbody3d"]
 
+[tool.ruff]
+# The 2025 file is kept as it was.
+extend-exclude = ["original"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
