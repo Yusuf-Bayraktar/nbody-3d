@@ -9,6 +9,9 @@ BACKGROUND_COLOR = (0, 0, 0)
 HUD_COLOR = (169, 169, 169)
 
 G = 1000.0  # scaled gravitational constant (SI value would be 6.6743e-11)
+THETA = 0.7  # Barnes-Hut opening angle: smaller is more accurate and slower
+BARNES_HUT_FROM = 3000  # bodies from which "auto" uses Barnes-Hut
+
 FPS = 120.0
 DT = 1.0 / FPS
 

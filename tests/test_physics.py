@@ -2,9 +2,10 @@ import math
 
 import pytest
 from pygame import Vector3
+from reference import gravitational_force, pair_potential
 
 from nbody3d.camera import Camera
-from nbody3d.physics import Body, Simulation, gravitational_force, random_scene
+from nbody3d.physics import Body, Simulation, random_scene
 
 
 def test_forces_are_equal_and_opposite():
@@ -101,8 +102,6 @@ def test_pitch_is_clamped():
 @pytest.mark.parametrize("distance", [5.0, 15.0, 19.0, 25.0, 200.0])
 def test_potential_matches_force(distance):
     """-dU/dd must equal the force magnitude, inside and outside contact (s = 20)."""
-    from nbody3d.physics import pair_potential
-
     a = Body(30, (0, 0, 0), 10)
     h = 1e-4
 

@@ -7,7 +7,7 @@ requires-python = ">=3.10"
 authors = [{ name = "Yusuf Bayraktar" }]
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["pygame>=2.5"]
+dependencies = ["numpy>=1.26", "pygame>=2.5"]
 
 [project.scripts]
 nbody-3d = "nbody3d.app:main"

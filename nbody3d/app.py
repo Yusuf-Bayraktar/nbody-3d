@@ -9,7 +9,7 @@ import pygame
 
 from . import config
 from .camera import Camera
-from .physics import Body, Simulation, random_scene
+from .physics import METHODS, Body, Simulation, random_scene
 from .render import Renderer
 
 
@@ -18,11 +18,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--bodies", type=int, default=config.DEFAULT_BODIES, help="number of small bodies (default: %(default)s)")
     parser.add_argument("--seed", type=int, default=None, help="random seed for a reproducible start")
     parser.add_argument("--substeps", type=int, default=1, help="physics steps per frame; higher is more accurate and slower (default: %(default)s)")
+    parser.add_argument("--method", choices=METHODS, default="auto", help="force calculation; auto uses Barnes-Hut for large scenes (default: %(default)s)")
+    parser.add_argument("--theta", type=float, default=config.THETA, help="Barnes-Hut opening angle; smaller is more accurate and slower (default: %(default)s)")
     return parser.parse_args(argv)
 
 
 class App:
-    def __init__(self, bodies: int, seed: int | None, substeps: int = 1) -> None:
+    def __init__(
+        self,
+        bodies: int,
+        seed: int | None,
+        substeps: int = 1,
+        method: str = "auto",
+        theta: float = config.THETA,
+    ) -> None:
         pygame.init()
         pygame.display.set_caption("N-Body Simulation")
         self.windowed_size = (config.WIDTH, config.HEIGHT)
@@ -33,6 +42,8 @@ class App:
         self.body_count = bodies
         self.seed = seed
         self.substeps = max(1, substeps)
+        self.method = method
+        self.theta = theta
         self.sim: Simulation = self.new_scene()
         self.camera = Camera()
 
@@ -67,6 +78,8 @@ class App:
     def new_scene(self) -> Simulation:
         sim = random_scene(self.body_count, self.seed)
         sim.dt = config.DT / self.substeps
+        sim.method = self.method
+        sim.theta = self.theta
         return sim
 
     def reset(self) -> None:
@@ -132,7 +145,7 @@ class App:
         on_off = {True: "on", False: "off"}
         lines = [
             f"FPS: {self.clock.get_fps():.1f}",
-            f"Bodies: {len(self.sim.bodies)}",
+            f"Bodies: {len(self.sim.bodies)}   Forces: {self.sim.active_method}",
             f"[1] Trails: {on_off[self.show_trails]}   [2] Sphere sprite: {on_off[self.show_sprites]}   [3] Energy: {on_off[self.show_energy]}",
             "[P] Pause   [R] Reset   [ESC] Release mouse   [F11] Fullscreen" + ("   PAUSED" if self.paused else ""),
         ]
@@ -158,8 +171,7 @@ class App:
     def frame(self) -> None:
         self.handle_input()
         if not self.paused:
-            for _ in range(self.substeps):
-                self.sim.step()
+            self.sim.advance(self.substeps)
         self.screen.fill(config.BACKGROUND_COLOR)
         self.renderer.draw_scene(self.screen, self.sim, self.camera, self.show_trails, self.show_sprites)
         if self.hold_started is not None:
@@ -181,7 +193,7 @@ class App:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    App(args.bodies, args.seed, args.substeps).run()
+    App(args.bodies, args.seed, args.substeps, args.method, args.theta).run()
 
 
 if __name__ == "__main__":

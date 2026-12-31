@@ -1,12 +1,15 @@
-"""Newtonian gravity for N bodies (direct pairwise summation, O(n^2))."""
+"""Bodies, the simulation loop and the starting scene."""
 
 from __future__ import annotations
 
 import random
 
+import numpy as np
 from pygame import Vector3
 
-from . import config
+from . import barnes_hut, collisions, config, forces
+
+METHODS = ("auto", "direct", "barnes-hut")
 
 
 class Body:
@@ -35,74 +38,84 @@ class Body:
         return self.mass * self.velocity
 
 
-def softened_distance(b1: Body, b2: Body) -> float:
-    """Distance used in force and energy terms.
-
-    Bodies closer than the sum of their radii are treated as touching, which
-    keeps the force finite (a simple form of softening).
-    """
-    return max(b1.position.distance_to(b2.position), b1.radius + b2.radius)
-
-
-def gravitational_force(b1: Body, b2: Body, g: float = config.G) -> Vector3:
-    """Force on b1 caused by b2."""
-    offset = b2.position - b1.position
-    return g * b1.mass * b2.mass * offset / softened_distance(b1, b2) ** 3
-
-
-def pair_potential(b1: Body, b2: Body, g: float = config.G) -> float:
-    """Potential energy matching gravitational_force.
-
-    Outside contact it is the usual -G m1 m2 / d. When the bodies overlap
-    (d < s = r1 + r2) the force grows linearly with d, like inside a uniform
-    sphere, so the matching potential is -G m1 m2 (3 s^2 - d^2) / (2 s^3).
-    """
-    d = b1.position.distance_to(b2.position)
-    s = b1.radius + b2.radius
-    gm = g * b1.mass * b2.mass
-    if d >= s:
-        return -gm / d
-    return -gm * (3 * s * s - d * d) / (2 * s**3)
-
-
 class Simulation:
-    def __init__(self, g: float = config.G, dt: float = config.DT) -> None:
+    """Bodies and their motion.
+
+    method: "direct" sums every pair, "barnes-hut" uses the octree
+    approximation, "auto" picks the faster one for the number of bodies.
+    """
+
+    def __init__(
+        self,
+        g: float = config.G,
+        dt: float = config.DT,
+        method: str = "auto",
+        theta: float = config.THETA,
+    ) -> None:
+        if method not in METHODS:
+            raise ValueError(f"unknown method: {method!r}")
         self.g = g
         self.dt = dt
+        self.method = method
+        self.theta = theta
         self.bodies: list[Body] = []
 
     def add(self, body: Body) -> Body:
         self.bodies.append(body)
         return body
 
-    def step(self) -> None:
-        """Advance one time step with semi-implicit (symplectic) Euler.
+    @property
+    def active_method(self) -> str:
+        if self.method != "auto":
+            return self.method
+        return "barnes-hut" if len(self.bodies) >= config.BARNES_HUT_FROM else "direct"
+
+    def accelerations(self, pos: np.ndarray, mass: np.ndarray, radius: np.ndarray) -> np.ndarray:
+        if self.active_method == "barnes-hut":
+            return barnes_hut.accelerations(pos, mass, radius, self.g, self.theta)
+        return forces.accelerations(pos, mass, radius, self.g)
+
+    def _arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        pos = np.array([tuple(b.position) for b in self.bodies], dtype=float).reshape(-1, 3)
+        mass = np.array([b.mass for b in self.bodies], dtype=float)
+        radius = np.array([b.radius for b in self.bodies], dtype=float)
+        return pos, mass, radius
+
+    def advance(self, steps: int = 1) -> None:
+        """Advance by `steps` time steps with semi-implicit (symplectic) Euler.
 
         Velocities are updated from the forces at the current positions, then
-        positions move with the new velocities. Each pair is computed once and
-        the opposite force is applied to the other body (Newton's third law).
+        positions move with the new velocities. The velocity update is split in
+        two halves with the collisions in between: stored velocities lag half a
+        step behind the positions, and a bounce has to use the velocity at the
+        same moment as the position, otherwise every bounce loses energy.
         """
-        bodies = self.bodies
-        dt = self.dt
-        for i, b1 in enumerate(bodies):
-            for b2 in bodies[i + 1 :]:
-                force = gravitational_force(b1, b2, self.g)
-                b1.velocity += force / b1.mass * dt
-                b2.velocity -= force / b2.mass * dt
-
-        for body in bodies:
+        for body in self.bodies:
             if body.has_trail:
                 body.trail.append(body.position.copy())
                 if len(body.trail) > config.TRAIL_LENGTH:
                     body.trail.pop(0)
-            body.position += body.velocity * dt
+
+        pos, mass, radius = self._arrays()
+        vel = np.array([tuple(b.velocity) for b in self.bodies], dtype=float).reshape(-1, 3)
+        for _ in range(steps):
+            half_kick = self.accelerations(pos, mass, radius) * (self.dt / 2)
+            vel += half_kick
+            collisions.resolve(pos, vel, mass, radius)
+            vel += half_kick
+            pos += vel * self.dt
+        for body, p, v in zip(self.bodies, pos.tolist(), vel.tolist()):
+            body.position = Vector3(p)
+            body.velocity = Vector3(v)
+
+    def step(self) -> None:
+        self.advance(1)
 
     def kinetic_energy(self) -> float:
         return sum(b.kinetic_energy() for b in self.bodies)
 
     def potential_energy(self) -> float:
-        bodies = self.bodies
-        return sum(pair_potential(b1, b2, self.g) for i, b1 in enumerate(bodies) for b2 in bodies[i + 1 :])
+        return forces.potential_energy(*self._arrays(), self.g)
 
     def total_energy(self) -> float:
         return self.kinetic_energy() + self.potential_energy()
